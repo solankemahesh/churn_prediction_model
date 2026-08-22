@@ -1,0 +1,39 @@
+# Virtual environments
+.venv
+venv
+env
+
+# Python cache/bytecode
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+
+# Git
+.git
+.gitignore
+
+# Data files (raw datasets shouldn't be baked into the serving image)
+*.csv
+*.tsv
+data/
+datasets/
+
+# Notebooks (not needed at runtime)
+*.ipynb
+.ipynb_checkpoints
+
+# Editor/OS junk
+.vscode
+.idea
+.DS_Store
+
+# Docker itself
+Dockerfile
+.dockerignore
+
+# Logs
+*.log
+
+# Environment secrets
+.env

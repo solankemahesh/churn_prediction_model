@@ -1,0 +1,1159 @@
+===========================================================================
+CHURN PREDICTION - STEP BY STEP NOTES (churn_pred_2.ipynb)
+===========================================================================
+
+WHAT IS THIS PROJECT ABOUT?
+---------------------------
+We are building a MACHINE LEARNING model that predicts whether a customer
+will leave a company (called CHURN). "Churn" means the customer cancels
+their subscription / stops using the service.
+
+The data is the famous "Telco Customer Churn" dataset. Each row is one
+customer, each column is a feature (information about that customer like
+gender, how long they stayed, how much they pay, etc.). The last column
+"churn" is the ANSWER we are trying to predict (yes = they left, no =
+they stayed).
+
+A machine learning model works like this:
+  1. We give it PAST examples (customers where we ALREADY know if they
+     churned or not).
+  2. The model learns patterns from those examples.
+  3. Then for a NEW customer we give the model their info, and the model
+     says "this person has X% chance of leaving".
+
+This is called SUPERVISED LEARNING because every example already has an
+answer (label) attached to it.
+
+The model we use is LOGISTIC REGRESSION - a statistical model that outputs
+a PROBABILITY between 0 and 1 (e.g. 0.8 = 80% chance of churning).
+
+Big-picture steps we follow in this notebook:
+  STEP 1 - Data preparation  (clean the raw data)
+  STEP 2 - Validation framework (split data into train/val/test)
+  STEP 3 - EDA (Exploratory Data Analysis - understand the data)
+  STEP 4 - Feature importance (find which features matter)
+  STEP 5 - One-hot encoding (turn text into numbers)
+  STEP 6 - Train logistic regression
+  STEP 7 - Evaluate the model (accuracy, confusion matrix, ROC/AUC)
+  STEP 8 - Cross-validation to tune hyperparameter C
+  STEP 9 - Train final model on all data, save it, and use it
+
+===========================================================================
+SECTION 1 - IMPORTS (cells 3 to 6)
+===========================================================================
+
+Code:
+    import numpy as np
+    import pandas as pd
+    import matplotlib.pyplot as plt
+
+What is happening (line by line):
+  - import: this is how Python loads code that other people wrote, so we
+    can reuse it. We call them "libraries".
+  - numpy (as np): numpy = "Numerical Python". It lets us do math with
+    numbers and arrays (like lists of numbers) very fast. We will use it
+    for the sigmoid function, random numbers, etc. The "as np" just gives
+    it a short nickname so we write np.xxx instead of numpy.xxx.
+  - pandas (as pd): pandas = "Panel Data". It is THE tool for working
+    with data tables. It creates a "DataFrame" which is like a table /
+    an Excel sheet. Rows = customers, Columns = features.
+  - matplotlib.pyplot (as plt): this is for DRAWING GRAPHS. pyplot is the
+    part of matplotlib that works like the plotting in MATLAB. We will
+    draw the sigmoid curve, ROC curve, bar charts, etc.
+
+The lines "pd" and "plt" by themselves just show what the library is -
+they were only used to confirm the import worked.
+
+===========================================================================
+SECTION 2 - READING THE DATA (cells 7 to 9)
+===========================================================================
+
+Code:
+    df = pd.read_csv('churn_data.csv')
+
+Line by line:
+  - pd.read_csv('churn_data.csv'):
+      read_csv is a pandas function. It reads a CSV file (CSV = Comma
+      Separated Values - a plain-text file where each line is a row and
+      commas separate the columns). It is the most common way data is
+      shared.
+  - df = ...
+      "df" is a short name for "DataFrame". We store the whole table in a
+      variable called df so we can use it later.
+
+Result: 7043 rows (customers) and 21 columns (features).
+
+Code:
+    df            ->  shows the table (first 5 and last 5 rows by default)
+    df.dtypes     ->  shows the type of every column
+
+Concept - DATA TYPES:
+  Every column holds a specific type of data:
+    - object / str : text values like "female", "yes"
+    - int64        : whole numbers like tenure = 34
+    - float64      : decimal numbers like 29.85 (money)
+  Why this matters: a machine learning model can ONLY do math on numbers.
+  Text must later be converted to numbers (see one-hot encoding section).
+
+Code:
+    df.head().T
+
+  - df.head()     : takes the first 5 rows.
+  - .T            : "transpose" - turns rows into columns and columns into
+                    rows. This is just a viewing trick so we can see ALL
+                    21 column names without the table being too wide.
+
+===========================================================================
+SECTION 3 - CLEANING COLUMN NAMES (cells 10 to 13)
+===========================================================================
+
+Code:
+    df.columns = df.columns.str.lower().str.replace(' ', '_')
+
+Line by line (this is called a "method chain" - each step is applied one
+after the other):
+  - df.columns          : a list of all column names.
+  - .str.lower()        : "str" means "do this as text". lower() makes
+                          every letter lowercase. "CustomerID" -> "customerid".
+  - .str.replace(' ','_'): replace any space with an underscore.
+                          "No phone service" -> "no_phone_service" style.
+  - df.columns = ...    : we write the cleaned names BACK into the table.
+
+Why: It makes all names uniform (consistent). Later we type these names
+in our code, and it is easy to make mistakes like "Tenure" vs "tenure".
+Lowercase + underscores removes that problem.
+
+Code:
+    categorical_columns = list(df.dtypes[df.dtypes == 'str'].index)
+
+Line by line:
+  - df.dtypes            : the type of every column.
+  - df.dtypes == 'str'   : a True/False list - True where the column is
+                           text. (In this pandas version 'object' shows as
+                           'str'.)
+  - df.dtypes[...]       : keeps only the columns that are text.
+  - .index               : gives just the NAMES of those columns.
+  - list(...)            : turns it into a normal list we can loop over.
+
+Code:
+    for c in categorical_columns:
+        df[c] = df[c].str.lower().str.replace(' ', '_')
+
+  - for c in ...:  a loop. It repeats the code for every column c in the
+    list. So c = 'gender' first, then 'partner', etc.
+  - df[c] = ...    take that column, apply the same cleaning as we did to
+                   the names (lowercase + replace spaces with underscore),
+                   then write it back.
+  - Result: values like "Yes" -> "yes", "No phone service" -> "no_phone_service".
+
+Why: Same reason as column names - we want VALUES to be uniform too. If
+half the data says "yes" and half says "Yes", the model thinks they are
+two different things.
+
+===========================================================================
+SECTION 4 - FIXING THE totalcharges COLUMN (cells 14 to 19)
+===========================================================================
+
+Code:
+    df.totalcharges
+
+  We look at this column and see numbers like 29.85 - but df.dtypes says
+  the column is text (str). That is a problem - it looks like numbers but
+  Python is treating them as words.
+
+  Why did this happen? Some rows in this column were EMPTY (missing). When
+  the file was saved, those empty spots were written as blank spaces, so
+  pandas read the whole column as text.
+
+Code:
+    df.totalcharges = pd.to_numeric(df.totalcharges, errors='coerce')
+
+  - pd.to_numeric(...)  : tells pandas "convert this column to numbers".
+  - errors='coerce'     : if a value CANNOT be converted (like a blank
+                          space), do NOT crash the program - instead put
+                          NaN in its place. NaN = Not a Number = missing.
+                          Without this, the program would stop with an error.
+
+Code:
+    df.totalcharges = df.totalcharges.fillna(0)
+
+  - fillna(0) : "fill the NaN (missing) values with 0". fillna = fill
+    the NaN values.
+  - Why 0? A customer who just joined has paid nothing yet, so TotalCharges
+    of 0 is a reasonable stand-in. It keeps the math working.
+
+Code:
+    df.totalcharges.isnull().sum()
+
+  - isnull() : a True/False answer for each value - True if it is missing.
+  - .sum()   : True counts as 1, False as 0, so this counts how many
+    missing values there were. Result: 0, meaning no more missing values.
+
+===========================================================================
+SECTION 5 - PREPARING THE ANSWER COLUMN (churn) (cells 20 to 22)
+===========================================================================
+
+Code:
+    (df.churn == 'yes').astype(int).head()
+
+  - df.churn == 'yes' : compares every churn value with the word 'yes'.
+                         Gives True/False.
+  - .astype(int)      : converts True -> 1 and False -> 0.
+  - .head()           : show first 5.
+
+Why this conversion is needed: The model needs numbers as its answer, not
+words. We turn "yes"/"no" into 1/0. 1 = the customer churned, 0 = stayed.
+
+Code:
+    df.churn = (df.churn == 'yes').astype(int)
+
+  We permanently replace the churn column with its 1/0 version.
+
+Concept - WHAT WE ARE PREDICTING (binary classification):
+  - This is a CLASSIFICATION problem (predict a category), not a regression
+    problem (predict a number like price).
+  - There are exactly 2 possible answers (0 or 1) so it is BINARY
+    classification.
+  - 1 is called the "positive class" (the thing we care about = churn).
+  - 0 is the "negative class" (no churn).
+
+===========================================================================
+SECTION 6 - VALIDATION FRAMEWORK (cells 23 to 35)
+===========================================================================
+
+Code:
+    from sklearn.model_selection import train_test_split
+
+  sklearn = scikit-learn = the most popular machine-learning library for
+  Python. We import train_test_split from its model_selection module.
+
+Concept - WHY WE SPLIT THE DATA:
+  If we trained the model and tested it on the SAME data, the model would
+  look great but be useless on new data (it would have memorized the old
+  answers). This is called OVERFITTING.
+  So we hold out some data the model NEVER sees during training, then
+  measure how good it is on that unseen data. That number is an honest
+  measure of real performance.
+
+Concept - THREE WAYS SPLIT (train / validation / test):
+  - TRAIN set    : the model learns from this (the biggest part).
+  - VALIDATION set: we use this DURING development to make choices
+                   (e.g. pick the best parameter C). The model also never
+                   trains on this, but we look at it many times.
+  - TEST set     : a final, untouched dataset. We use it ONLY ONCE at the
+                   very end to report the true final accuracy.
+
+Code:
+    df_full_train, df_test = train_test_split(df, test_size=0.2, random_state=1)
+
+  - train_test_split: randomly shuffles the data and cuts it in two.
+  - test_size=0.2   : 20% of rows go to the test set. So 80% stays.
+                      (7043 x 0.2 = ~1409 test rows, ~5634 full_train rows.)
+  - random_state=1  : random splitting is random - but random_state makes
+                      the same random shuffle happen every time we run it.
+                      This makes results REPRODUCIBLE (another person, or
+                      another run, gets the same split).
+  - df_full_train  : "all the data we will use for training" (train+val).
+  - df_test        : the untouched test set.
+
+Code:
+    df_train, df_val = train_test_split(df_full_train, test_size=0.25, random_state=1)
+
+  We now split the 80% again: 25% of it becomes validation, 75% becomes
+  train. Result: 4225 train, 1409 val, 1409 test.
+
+Code:
+    df_full_train = df_full_train.reset_index(drop=True)
+    df_train       = df_train.reset_index(drop=True)
+    df_test        = df_test.reset_index(drop=True)
+    df_val         = df_val.reset_index(drop=True)
+
+  - When we split, the original row numbers (index) get mixed around
+    (e.g. row 5000 now comes first). reset_index(drop=True) renumbers every
+    dataframe cleanly from 0 to end. drop=True means "don't keep the old
+    numbers as a column". Clean indexes make it easier to work with later.
+
+Code:
+    y_full_train = df_full_train.churn.values
+    y_train      = df_train.churn.values
+    y_test       = df_test.churn.values
+    y_val        = df_val.churn.values
+
+  - .values converts a pandas column into a raw numpy array.
+  - We store the ANSWERS separately. Convention: X = input features,
+    y = the target/answer. So X_train is customer info for training and
+    y_train is the matching 0/1 answers.
+
+Code:
+    del df_train['churn']
+    del df_test['churn']
+    del df_val['churn']
+
+  - del removes the churn column from the dataframes.
+  - Why? The answer column is now safely stored in the y variables. We
+    delete it from the dataframes so the model is never tempted to use it
+    as an input feature. It would be "cheating" - and it would make
+    predictions impossible (a new customer has no churn answer yet).
+
+===========================================================================
+SECTION 7 - EDA: EXPLORATORY DATA ANALYSIS (cells 36 to 42)
+===========================================================================
+
+EDA = the part where we look at the data to understand it before building
+a model. It is not training yet - it is getting a feel for the data.
+
+Code:
+    df_full_train.isnull().sum()
+
+  Count missing values in every column. Result: all 0 - the data is clean.
+
+Code:
+    global_churn_rate = y_full_train.mean()
+    global_churn_rate
+
+  - y_full_train.mean() : average of 0/1 values = fraction of customers
+    who churned = ~0.27 (27%).
+  - This is called the BASE or GLOBAL churn rate. It is our "starting
+    point". A model that guessed randomly would be right about 50% of the
+    time; a model that always said "no churn" would be right 73% of the
+    time (because 73% of customers do NOT churn). Our model must beat these
+    simple baselines.
+
+Concept - FEATURES = INPUT COLUMNS:
+  We separate all columns into two groups:
+  Code:
+    numerical = ['tenure','monthlycharges','totalcharges']
+    categorical = [ 'gender', 'seniorcitizen', 'partner', 'dependents', ... 'paymentmethod']
+
+  - NUMERICAL features: numbers with a real meaning of size
+    (tenure = months stayed, monthlycharges = bill per month,
+    totalcharges = total money paid). Order and distance matter.
+  - CATEGORICAL features: labels/options, like gender (male/female),
+    contract (month-to-month / one year / two year). There is no
+    "bigger or smaller" meaning between the options.
+  - The model treats these two groups differently later (see one-hot
+    encoding).
+
+===========================================================================
+SECTION 8 - FEATURE IMPORTANCE PART 1: CHURN RATE & RISK RATIO
+(cells 43 to 53)
+===========================================================================
+
+Concept - FEATURE IMPORTANCE:
+  Not every column helps predict churn. We want to know WHICH features
+  matter most. This section uses a simple trick:
+    For each category value (e.g. gender == 'female'), compute the churn
+    rate ONLY for those customers, and compare it to the global churn rate.
+  If a group's churn rate is much higher/lower than 27%, that feature is
+  informative.
+
+Code:
+    churn_female = df_full_train.churn[df_full_train.gender == 'female'].values.mean()
+    churn_male   = df_full_train.churn[df_full_train.gender == 'male'].values.mean()
+
+  - df_full_train.gender == 'female' : a True/False list, True for female rows.
+  - df_full_train.churn[...]         : "filter" - keep churn values only
+                                        where the filter is True.
+  - .values.mean()                   : average of those = churn rate for females.
+  Result: ~0.277 for females, ~0.263 for males. Almost the same as global
+  (0.27). So gender barely matters.
+
+Code:
+    risk_partner = churn_partner / global_churn_rate
+
+  - RISK RATIO = group churn rate / global churn rate.
+  - ratio = 1 means "same risk as average".
+  - ratio > 1 means "riskier than average" (e.g. partner == 'no' gives
+    1.22 - these customers are 22% more likely to churn).
+  - ratio < 1 means "safer than average" (partner == 'yes' gives 0.76).
+
+Code:
+    df_gender = df_full_train.groupby('gender').churn.agg(['mean','count'])
+
+  - groupby('gender') : group rows together by gender value.
+  - .churn.agg(...)   : for each group compute:
+        'mean'  -> average churn (churn rate of the group)
+        'count' -> how many people are in the group
+  This is just a tidier way of getting the same info.
+
+Code:
+    for c in categorical:
+        df_group = df_full_train.groupby(c).churn.agg(['mean','count'])
+        df_group['diff'] = df_group['mean'] - global_churn_rate
+        df_group['risl_ratio'] = df_group['mean'] / global_churn_rate
+        print(c)
+        display(df_group)
+
+  - Loop over every categorical column and do the same analysis.
+  - diff      : how far this group's churn rate is from the global rate.
+  - risl_ratio: ratio (as explained above).
+  - display() : nice-looking print of the table in a notebook.
+  - 'risl_ratio' is a typo in the notebook (should be risk_ratio) but it
+    is just a column name, so it does not break anything.
+
+KEY TAKEAWAY from this section:
+  - contract: month-to-month customers churn a lot; two-year customers
+    rarely churn. BIG signal.
+  - internetservice: fiber_optic has high churn. Big signal.
+  - seniorcitizen, partner, dependents: noticeable signals.
+  - gender, phoneservice: barely any difference -> not very useful.
+
+===========================================================================
+SECTION 9 - FEATURE IMPORTANCE PART 2: MUTUAL INFORMATION
+(cells 55 to 64)
+===========================================================================
+
+Concept - MUTUAL INFORMATION (from Information Theory):
+  It measures "how much knowing one variable tells me about another
+  variable". Written MI(X, Y).
+  - MI = 0     : knowing X tells me nothing about Y (X is useless).
+  - MI > 0     : knowing X gives me some information about Y.
+  It works for CATEGORICAL features (that is why we apply it to the
+  categorical list). It is a better / more formal measure than the
+  churn-rate trick above, and it automatically handles more than 2
+  categories.
+
+Code:
+    from sklearn.metrics import mutual_info_score
+    mutual_info_score(df_full_train.churn, df_full_train.gender)
+
+  - We pass two columns: the answer (churn) and a feature.
+  - Result ~0.0009 for gender (tiny) -> gender is not important.
+
+Code:
+    mutual_score_dict = {}
+    for c in categorical:
+        mutual_score_dict[c] = mutual_info_score(df_full_train.churn, df_full_train[c])
+
+  - {} creates an empty dictionary (a key->value store).
+  - For each categorical column, we compute its MI with churn and store it
+    as mutual_score_dict[column_name] = score.
+  - Later we draw a bar chart of these scores (the code at the end with
+    plt.bar(mutual_score_dict.keys(), mutual_score_dict.values())). The
+    taller the bar, the more important the feature.
+
+===========================================================================
+SECTION 10 - FEATURE IMPORTANCE PART 3: CORRELATION (cells 65 to 66)
+===========================================================================
+
+Code:
+    df_full_train[numerical].corrwith(df_full_train.churn)
+
+  - corrwith : computes the correlation between each numerical column and
+    churn. Correlation is a number between -1 and +1.
+      +1 = when one goes up, the other always goes up (strongly related).
+      -1 = when one goes up, the other always goes down.
+       0 = no relationship.
+  - This measure is for NUMERICAL features only (you cannot "correlate"
+    text). Results here: tenure has a strong negative correlation with
+    churn (-0.35): longer-tenure customers are much less likely to leave.
+  - Note: correlation only captures STRAIGHT-LINE relationships; mutual
+    information works for categorical. Together they cover both types of
+    features.
+
+===========================================================================
+SECTION 11 - ONE-HOT ENCODING with DictVectorizer (cells 67 to 76)
+===========================================================================
+
+Concept - WHY TEXT MUST BECOME NUMBERS:
+  A logistic regression model can only multiply and add numbers. It cannot
+  understand the word "female" or "fiber_optic". We must convert text into
+  numbers.
+
+Concept - ONE-HOT ENCODING:
+  For each categorical column, we create one new column PER UNIQUE VALUE.
+  Example, column "gender" with values male/female becomes:
+      gender=female    gender=male
+        1                 0        (this customer is female)
+        0                 1        (this customer is male)
+  Exactly one of the new columns is "hot" (=1), the rest are 0. Hence the
+  name "one-hot".
+
+Code:
+    from sklearn.feature_extraction import DictVectorizer
+
+  DictVectorizer is a helper that does one-hot encoding automatically from
+  a list of dictionaries. It can handle a mix of categorical and numerical
+  features at once.
+
+Code:
+    train_dicts = df_train[categorical + numerical].to_dict(orient='records')
+
+  - df_train[categorical + numerical] : pick only the feature columns we
+    will use as inputs (all except customerid and churn).
+  - to_dict(orient='records') : turns each row into a dictionary (a
+    {"column": value} mapping). So we get a list where item 0 = row 0 as a
+    dict, etc. This is the format DictVectorizer expects.
+
+Code:
+    dv = DictVectorizer(sparse=False)
+    dv.fit(train_dicts)
+
+  - sparse=False : return a normal dense table of numbers (rows x columns).
+    (Sparse matrices store only non-zero values to save memory, but a
+    normal table is easier to understand.)
+  - fit : the "learning" part for the encoder - it looks at the data and
+    figures out all the unique categories that exist, creating a mapping.
+    It is important that we fit on TRAINING data only, so that both train
+    and later test data are turned into numbers using the SAME mapping.
+
+Code:
+    X_train = dv.transform(train_dicts)
+
+  - transform : now actually convert the training rows into numbers using
+    the mapping learned in fit. X_train is a big table of 0/1 (for
+    categories) and the original numbers (for tenure, charges).
+  - Same idea for validation:
+    Code:
+        val_dicts = df_val[categorical + numerical].to_dict(orient='records')
+        X_val = dv.transform(val_dicts)
+    Note: we only call transform on validation - we NEVER fit it again,
+    because that would let the validation data influence the encoding.
+
+===========================================================================
+SECTION 12 - LOGISTIC REGRESSION - THEORY (cells 77 to 82)
+===========================================================================
+
+Concept - WHAT LOGISTIC REGRESSION DOES:
+  It is a classification model that outputs a PROBABILITY (0 to 1).
+
+  Step 1 - Compute a "score" (like a weighted sum):
+      score = w0 + w1*x1 + w2*x2 + ...
+      - x1, x2, ... = the customer's features (e.g. tenure, monthlycharges,
+        and the 0/1 one-hot columns).
+      - w0 = the bias / intercept (a base value).
+      - w1, w2, ... = WEIGHTS that the model LEARNS during training. Each
+        weight says "how much does this feature push toward churn?".
+        Positive weight -> larger value = more likely to churn.
+        Negative weight -> larger value = less likely to churn.
+
+  Step 2 - Squash the score into a probability with the SIGMOID function:
+      sigmoid(z) = 1 / (1 + e^(-z))
+      - If the score is a huge positive number, sigmoid is close to 1
+        (very likely to churn).
+      - If the score is a huge negative number, sigmoid is close to 0.
+      - If score = 0, sigmoid = 0.5 (a coin flip).
+  This squashing is what turns "any number" (the score) into a proper
+  probability between 0 and 1.
+
+Code:
+    def sigmoid(x):
+        return 1 / (1 + np.exp(-x))
+
+  - def sigmoid(x):  define a function named sigmoid that takes one input x.
+  - np.exp(-x)      : e raised to the power -x (the natural exponential).
+  - return ...      : compute the formula and hand the result back.
+
+Code:
+    x = np.linspace(-5, 5, 100)
+    plt.plot(sigmoid(x))
+
+  - np.linspace(-5,5,100) : make 100 evenly spaced numbers from -5 to 5.
+  - sigmoid(x)            : compute the sigmoid of all of them.
+  - plt.plot(...)         : draw the classic S-shaped curve.
+  This is just a visual check that sigmoid behaves correctly.
+
+Code:
+    def logistic_regression(x):
+        score = w0
+        for j in range(len(w)):
+            score = score + x[j] * w[j]
+        result = sigmoid(score)
+        return result
+
+  This is a hand-written version of what the model does internally:
+  - score starts at w0 (the bias).
+  - The loop goes over every feature x[j], multiplies it by its weight w[j]
+    and adds it to the score. (This is exactly the weighted sum above.)
+  - result = sigmoid(score) turns the score into a probability.
+  - (w and w0 would need to be defined before this runs - this cell is
+    just for understanding, not used later.)
+
+===========================================================================
+SECTION 13 - TRAINING THE MODEL WITH SKLEARN (cells 83 to 97)
+===========================================================================
+
+Code:
+    from sklearn.linear_model import LogisticRegression
+    model = LogisticRegression(max_iter=10000)
+    model.fit(X_train, y_train)
+
+  - LogisticRegression() : create an (empty) logistic regression model.
+  - max_iter=10000       : how many times the model is allowed to update
+    its weights while learning. The default is 100, and this dataset needed
+    more iterations to converge (reach a good solution), otherwise sklearn
+    warns "did not converge".
+  - model.fit(X_train, y_train) : THIS IS THE ACTUAL TRAINING. The model
+    looks at the training features (X_train) and the known answers
+    (y_train), and finds the best weights w. It does this by repeatedly
+    adjusting the weights to reduce the error (a process called gradient
+    descent, which internally works on the log-loss, not accuracy).
+
+Code:
+    model.score(X_val, y_val)
+
+  - score for a classifier = ACCURACY = fraction of predictions that were
+    correct on the validation set. It calls predict() and compares to the
+    true answers. (Here ~0.80, i.e. 80% correct.)
+
+Code:
+    model.coef_
+    model.n_iter_
+    model.classes_
+
+  - coef_     : the learned weights for every feature. After training,
+    sklearn attaches these to the model.
+  - n_iter_   : how many iterations training actually needed.
+  - classes_  : the labels the model knows how to output (e.g. [0, 1]).
+  (All end with an underscore because they are created only AFTER fit.)
+
+Code:
+    model.predict(X_val)
+    model.predict_proba(X_val)
+
+  - predict        : the FINAL decision. It outputs 0 or 1 for each row
+                     (internally: probability, then if > 0.5 -> 1 else 0).
+  - predict_proba  : the raw PROBABILITY of each class. It returns two
+                     columns: P(class 0) and P(class 1). They add up to 1.
+
+Code:
+    y_pred_proba_val_phase1 = model.predict_proba(X_val)[:, 1]
+    y_pred_val = (y_pred_proba_val_phase1 > 0.5).astype('int')
+
+  - [:, 1]  : take column index 1 = the probability of churn (class 1).
+  - (proba > 0.5) : True if the model thinks it is more likely than not to
+    churn. 0.5 is the default DECISION THRESHOLD.
+  - .astype('int') : True -> 1, False -> 0. This converts probabilities
+    into final 0/1 predictions.
+
+Code:
+    df_pred_val = pd.DataFrame()
+    df_pred_val['probability'] = y_pred_proba_val_phase1
+    df_pred_val['prediction']  = y_pred_val
+    df_pred_val['actual_churn'] = y_val
+    df_pred_val['result'] = df_pred_val.prediction == df_pred_val.actual_churn
+
+  We build a small comparison table: the predicted probability, the 0/1
+  prediction, the true answer, and whether the model was right.
+    - pd.DataFrame() : empty table.
+    - each '...' = ...  : adds a column.
+    - result : True where prediction equals the true answer.
+
+Code:
+    accu = df_pred_val.result.astype('int').mean()
+
+  - Same as accuracy: mean of 0/1 column of "was I right". ~0.80.
+
+===========================================================================
+SECTION 14 - RE-TRAINING ON FULL TRAIN SET (cells 98 to 107)
+===========================================================================
+
+Concept - TRAIN vs VAL vs TEST, again:
+  Earlier we used only df_train to train. Now we want the FINAL model to
+  use all data that is NOT the test set. So we use df_full_train (train +
+  validation together). The validation data no longer needs to be held
+  back because we are done choosing parameters.
+
+Code:
+    full_train_dicts = df_full_train[categorical + numerical].to_dict(orient='records')
+    test_dicts = df_test[categorical + numerical].to_dict(orient='records')
+    dv.fit(full_train_dicts)
+    X_full_train = dv.transform(full_train_dicts)
+    y_full_train = df_full_train.churn.values
+    X_test = dv.transform(test_dicts)
+
+  - Build feature dictionaries for full_train and test.
+  - Refit the encoder on full_train (so it knows all the categories).
+  - Transform both into numbers. y_full_train is the answer for training.
+
+Code:
+    model = LogisticRegression(max_iter=10000)
+    model.fit(X_full_train, y_full_train)
+
+  Train the final logistic regression on ALL the non-test data.
+
+Code:
+    X_val = dv.transform(val_dicts)
+    y_pred_proba_val = model.predict_proba(X_val)[:, 1]
+    y_pred_val = (y_pred_proba_val > 0.5).astype(int)
+
+  Note: after this re-training, the model used for validation changed.
+  y_pred_proba_val / y_pred_val are recomputed so the rest of the notebook
+  works with the CURRENT (better) model.
+
+Code:
+    model.score(X_test, y_test)
+
+  Final honest accuracy on the NEVER-before-seen test set: ~0.8119 (81.2%).
+  This is the real number we report.
+
+===========================================================================
+SECTION 15 - MAKING PREDICTIONS FOR ONE CUSTOMER (cells 108 to 112)
+===========================================================================
+
+Code:
+    def predict(x):
+        customer = test_dicts[x]
+        X_customer = dv.transform(customer)
+        probability = model.predict_proba(X_customer)
+        our_prediction = model.predict(X_customer)[0]
+
+        print(f"Here is the customerid:")
+        print(df_test['customerid'].iloc[x])
+        print(f"\nProbability that the customer will leave: {probability[:,1]}")
+        print(f"\nModel prediction: {our_prediction}")
+        print(f"\nActual answer: {y_test[x]}")
+
+        if our_prediction == y_test[x]:
+            print("YES, it's a success.")
+            if our_prediction == 0:
+                print("No need to give this customer discounts,,you will save ur money")
+            else:
+                print("Give this person heavy discount or else you will lose this customer")
+        else:
+            print("NO, the prediction is incorrect.")
+        return probability, our_prediction
+
+Line by line:
+  - def predict(x):  a function that takes x = a row index of the test set.
+  - customer = test_dicts[x] : grab that customer's feature dictionary.
+  - dv.transform(customer)   : convert it to numbers (the same encoding).
+  - predict_proba / predict  : get probability and the 0/1 decision.
+    [0] : take the first (only) prediction.
+  - print(df_test['customerid'].iloc[x]) : show that customer's ID number.
+    .iloc[x] means "the row at position x" (position, not ID label).
+  - f"..." strings: text with {variables} inserted (f = formatted string).
+  - The if/else turns the 0/1 prediction into a BUSINESS decision:
+    correctly predicted churn -> give a discount to keep them;
+    correctly predicted stay -> no discount needed (saves money).
+    (Note the code prints the actual answer as a 0/1 number, not "yes/no".)
+
+Usage:
+    predict(-1)   # -1 = last row in Python
+    predict(4)
+    predict(102)
+
+===========================================================================
+SECTION 16 - CHOOSING THE DECISION THRESHOLD (cells 113 to 120)
+===========================================================================
+
+Concept - WHY 0.5 IS NOT SACRED:
+  The model outputs a probability. We then pick a THRESHOLD t: if
+  probability > t -> predict churn. We used t = 0.5, but we can change it.
+  - Lower threshold (e.g. 0.3): we flag MORE customers as at-risk. We catch
+    more true churners (good) but also cry wolf on many who stay (bad).
+  - Higher threshold: we flag fewer, miss some real churners.
+  Choosing t depends on what error hurts more.
+
+Code:
+    threshold = np.linspace(0, 1, 30)
+    scores = []
+    for t in threshold:
+        churn_decision = (y_pred_proba_fulltrain > t).astype(int)
+        score = (y_full_train == churn_decision).mean()
+        scores.append(score)
+    plt.plot(threshold, scores)
+
+  - Make 30 candidate thresholds from 0 to 1.
+  - For each t: make 0/1 decisions, compute accuracy, store it.
+  - Plot accuracy vs threshold. The bumpy curve shows that around 0.5 the
+    accuracy is high, and it falls off at the extremes (t=0 -> predicts
+    everyone churns; t=1 -> predicts nobody churns). 0.5 is a fine default.
+
+===========================================================================
+SECTION 17 - CONFUSION MATRIX + PRECISION + RECALL (cells 121 to 139)
+===========================================================================
+
+Concept - CONFUSION MATRIX (a 2x2 table of right/wrong):
+                Actual: No-churn   Actual: Churn
+  Predict No     TN                FN
+  Predict Yes    FP                TP
+
+  - TN (True Negative) : we said stay, and they stayed.     (correct)
+  - FP (False Positive): we said churn, but they stayed.    (false alarm)
+  - FN (False Negative): we said stay, but they churned.    (we missed them)
+  - TP (True Positive) : we said churn, and they churned.   (correct catch)
+
+Code:
+    actual_churn   = (y_val == 1)
+    actual_nochurn = (y_val == 0)
+    pred_churn   = (y_pred_proba_val > 0.5)
+    pred_nochurn = (y_pred_proba_val < 0.5)
+    tn = (pred_nochurn & actual_nochurn).sum()
+    tp = (actual_churn  & pred_churn).sum()
+    fn = (actual_churn  & pred_nochurn).sum()
+    fp = (actual_nochurn & pred_churn).sum()
+    confusion_matrix = np.array([[tn, fp], [fn, tp]])
+
+  - Each line builds a True/False mask.
+  - & = AND (both must be True). .sum() counts how many rows match.
+  - np.array([[...],[...]]) assembles the 2x2 table.
+
+Concept - PRECISION and RECALL (two views of how good we are):
+
+Code:
+    precision = tp / (tp + fp)   # ~0.65
+    recall    = tp / (tp + fn)   # ~0.54
+
+  - PRECISION = "of all the customers we flagged as churn, what fraction
+    really churned?" (tp / all our "churn" predictions). High precision =
+    when we warn about someone, we are usually right.
+  - RECALL = "of all the customers who REALLY churned, what fraction did we
+    catch?" (tp / all actual churners). High recall = we miss few churners.
+  - There is a trade-off: raising one usually lowers the other. Both are
+    more informative than raw accuracy, especially when the classes are
+    unbalanced (here only ~27% churn, so "always predict no-churn" already
+    gives 73% accuracy - but recall would be 0!).
+
+===========================================================================
+SECTION 18 - ROC CURVE and AUC (cells 140 to 171)
+===========================================================================
+
+Concept - WHY ACCURACY IS NOT ENOUGH:
+  Accuracy depends on the threshold. We want a single number that tells how
+  good the model is at RANKING, regardless of the threshold. That is the
+  ROC curve and its AUC.
+
+Concept - TPR and FPR (built from the confusion matrix):
+  - TPR = True Positive Rate = recall = tp / (tp + fn). "Of real churners,
+    how many did we catch?" Good thing.
+  - FPR = False Positive Rate = fp / (fp + tn). "Of real stayers, how many
+    did we wrongly flag?" Bad thing.
+
+Code:
+    fpr = fp / (fp + tn)
+    tpr = tp / (tp + fn)
+
+Concept - THE ROC CURVE:
+  We slide the threshold t from 0 to 1. At every t we compute (FPR, TPR)
+  and plot TPR (y) vs FPR (x).
+  - A perfect model: TPR=1 and FPR=0 -> the curve hugs the top-left.
+  - A random model: TPR = FPR everywhere -> a straight diagonal line.
+
+Code:
+    score = []
+    threshold = np.linspace(0, 1, 100)
+    for t in threshold:
+        actual_churn   = (y_val == 1)
+        actual_nochurn = (y_val == 0)
+        pred_churn   = (y_pred_proba_val > t)
+        pred_nochurn = (y_pred_proba_val < t)
+        tn = (pred_nochurn & actual_nochurn).sum()
+        tp = (actual_churn  & pred_churn).sum()
+        fn = (actual_churn  & pred_nochurn).sum()
+        fp = (actual_nochurn & pred_churn).sum()
+        fpr = fp / (fp + tn)
+        tpr = tp / (tp + fn)
+        score.append((t, tp, tn, fp, fn, fpr, tpr))
+
+  - Loop the confusion-matrix calculation over 100 thresholds and store all
+    results.
+
+Code:
+    def tpr_fpr_dataframe(y_val, y_pred_proba_val):
+        score = []
+        threshold = np.linspace(0, 1, 100)
+        for t in threshold:
+            ...
+            fpr = fp / (fp + tn) if (fp + tn) != 0 else 0
+            tpr = tp / (tp + fn) if (tp + fn) != 0 else 0
+            score.append((t, tp, tn, fp, fn, fpr, tpr))
+            columns = ['t','tp','tn','fp','fn','fpr','tpr']
+            df_score = pd.DataFrame(score, columns=columns)
+        return df_score
+
+  - Same idea packaged into a reusable function. The "if ... else 0"
+    guards against dividing by zero (when a group has no members).
+
+The notebook then compares three curves:
+  - The real model curve.
+  - "ideal": a fake perfect model built by sorting probabilities
+    (y_ideal = repeat 0 for no-churners then 1 for churners;
+     y_pred_proba_ideal = linspace(0,1)). Its curve hugs the corner.
+  - "random": y_rand = uniform random numbers (np.random.seed(3) makes it
+    reproducible). Its curve is the diagonal.
+  Code:
+    plt.plot(df_score.fpr, df_score.tpr, label='model')
+    plt.plot(df_ideal.fpr, df_ideal.tpr, label='ideal')
+    plt.plot(df_rand.fpr,  df_rand.tpr,  label='random')
+  - np.random.seed(3) : fixes the random generator so the "random" curve is
+    the same every run.
+
+Concept - AUC (Area Under the Curve):
+  The area under the ROC curve is a single summary number.
+
+Code:
+    from sklearn.metrics import auc
+    auc(df_score.fpr, df_score.tpr)
+
+  - auc = Area Under the Curve (it integrates the curve).
+  - AUC = 1.0 : perfect ranking. AUC = 0.5 : random guessing.
+  - Our value ~0.84 - decent model. The model ranks real churners higher
+    than non-churners 84% of the time.
+
+Concept - INTERPRETATION OF AUC (probability view):
+  AUC also equals: "the probability that a randomly chosen churner gets a
+  HIGHER predicted probability than a randomly chosen non-churner."
+
+Code:
+    neg = y_pred_proba_val[y_val == 0]
+    poss = y_pred_proba_val[y_val == 1]
+    n = 100000
+    score = 0
+    for i in range(n):
+        neg_index  = np.random.randint(0, len(neg))
+        poss_index = np.random.randint(0, len(poss))
+        if poss[poss_index] > neg[neg_index]:
+            score = score + 1
+    probability = score / n
+
+  - This is a MONTE CARLO simulation of that definition:
+    - neg   : predicted probabilities of the customers who actually stayed.
+    - poss  : predicted probabilities of the customers who actually left.
+    - Repeat 100,000 times: pick one random churner's probability and one
+      random non-churner's probability; count how often the churner's is
+      bigger.
+    - score/n = the fraction of times the model ranked correctly, which
+      should be close to the AUC from sklearn.
+
+===========================================================================
+SECTION 19 - CROSS-VALIDATION (cells 172 to 184)
+===========================================================================
+
+Code:
+    from sklearn.model_selection import KFold
+
+Concept - CROSS-VALIDATION:
+  One train/val split depends on luck (which rows landed where). Instead we
+  split the data into K parts ("folds") and do K rounds of training:
+    Round 1: train on folds 1-9, validate on fold 10.
+    Round 2: train on folds 1-8 and 10, validate on fold 9.
+    ...
+    Round K: each fold gets to be the validation set exactly once.
+  We average the K scores. This gives a more reliable estimate of
+  performance and uses all the data for both training and validation.
+
+Code:
+    kfold = KFold(n_splits=10, shuffle=True)
+
+  - n_splits=10 : 10 folds.
+  - shuffle=True: shuffle rows before splitting (avoids ordering effects).
+  - (No random_state here, but you could add one for reproducibility.)
+
+Code:
+    train_ind, val_ind = next(kfold.split(df_full_train))
+
+  - split returns pairs of row-index lists (train indices, validation
+    indices) for each fold. next() takes the first fold just to look at it.
+
+Code:
+    from sklearn.metrics import roc_auc_score
+
+  - roc_auc_score(y_true, y_pred_proba) : computes the AUC directly, no
+    manual curve building. This is our evaluation metric for tuning.
+
+Code:
+    def train(df_train, y_train, C):
+        dicts = df_train[categorical + numerical].to_dict(orient='records')
+        dv = DictVectorizer()
+        dv.fit(dicts)
+        X_train = dv.transform(dicts)
+        model = LogisticRegression(max_iter=10000, C=C)
+        model.fit(X_train, y_train)
+        return dv, model
+
+  - A helper that does encode + train in one go, given the data and a
+    regularization strength C.
+
+Code:
+    def predict(df, dv, model):
+        dicts = df[categorical + numerical].to_dict(orient='records')
+        X = dv.transform(dicts)
+        y_pred = model.predict_proba(X)[:, 1]
+        return y_pred
+
+  - A helper that encodes a dataframe and returns churn probabilities.
+
+Code:
+    C = [0.0001, 0.001, 0.1, 1, 0.5, 10]
+    for c in C:
+        score = []
+        for train_ind, val_ind in kfold.split(df_full_train):
+            df_train = df_full_train.iloc[train_ind]
+            df_val   = df_full_train.iloc[val_ind]
+            y_train  = df_train.churn.values
+            y_val    = df_val.churn.values
+            dv, model = train(df_train, y_train, c)
+            y_pred = predict(df_val, dv, model)
+            score.append(roc_auc_score(y_val, y_pred))
+        print(c)
+        print(np.mean(score))
+
+  - For every candidate value of C: run 10-fold cross-validation, get 10
+    AUC scores, average them. Pick the C with the best average AUC.
+  - C is a REGULARIZATION parameter (see below). Here C=1 gives the best
+    average AUC, so we keep it.
+
+Concept - REGULARIZATION (what C does):
+  - Logistic regression can learn weights that are TOO big, fitting noise
+    in the training data (overfitting).
+  - Regularization penalizes large weights, keeping the model simple.
+  - C = INVERSE regularization strength:
+      Small C  -> strong penalty -> simpler model (risk: underfit).
+      Large C  -> weak penalty   -> can overfit.
+  - max_iter had to be raised so training with small C still converges.
+
+===========================================================================
+SECTION 20 - TRAIN FINAL MODEL ON ALL DATA (cells 185 to 186)
+===========================================================================
+
+Code:
+    dv, model = train(df_full_train, df_full_train.churn.values, C=1)
+    y_pred_full_train = predict(df_test, dv, model)
+    auc = roc_auc_score(y_test, y_pred_full_train)
+    auc
+
+  - Now that C=1 is chosen, we train once more on ALL data (train+val) with
+    C=1, and evaluate AUC on the untouched test set. This is the final,
+    honest score of the finished model.
+
+===========================================================================
+SECTION 21 - SAVING THE MODEL WITH PICKLE (cells 187 to 190)
+===========================================================================
+
+Code:
+    import pickle
+    C = 1
+    output_file = f'module_c={C}.bin'
+    f_out = open(output_file, mode='wb')
+    pickle.dump((dv, model), f_out)
+    f_out.close()
+
+  - import pickle : pickle serializes Python objects to a file and back.
+  - f'module_c={C}.bin' : the file name becomes "module_c=1.bin". .bin = a
+    binary file. The f-string inserts the value of C into the name.
+  - open(..., 'wb') : open the file for Writing in Binary mode.
+  - pickle.dump((dv, model), f_out) : save a TUPLE containing the vectorizer
+    (dv) and the trained model, so we can reuse both later.
+  - f_out.close() : always close the file after writing.
+  - Why save BOTH dv and model? To make a prediction later we need the SAME
+    encoder that was used in training (so new data is transformed exactly
+    the same way). The model alone is not enough.
+  - (Note: this file is named "module_c=1.bin" in the notebook; it is
+    basically the model file "model_c=1.bin" - a typo, but harmless.)
+
+===========================================================================
+SECTION 22 - LOADING THE SAVED MODEL (cells 191 to 199)
+===========================================================================
+
+Code:
+    import pickle
+    model_file = 'module_c=1.bin'
+    f_in = open(model_file, mode='rb')
+    dv, model = pickle.load(f_in)
+    f_in.close()
+
+  - mode='rb' : open for Reading in Binary mode.
+  - pickle.load(f_in) : read the object back. Because we saved a tuple, we
+    unpack it straight into dv and model again.
+  - f_in.close() : close the file.
+
+Code:
+    customer = {
+        'gender': 'male',
+        'seniorcitizen': 0,
+        'partner': 'yes',
+        ...
+        'monthlycharges': 110,
+        'totalcharges': 7611.85
+    }
+
+  - We describe a NEW customer (nobody from our dataset) as a dictionary.
+  - Important: the keys must match the column names exactly (same spelling,
+    lowercase, underscores), and categorical values must be lowercase with
+    underscores (the same clean format we trained on).
+
+Code:
+    X = dv.transform(customer)
+    model.predict_proba(X)
+
+  - dv.transform(customer) : the encoder converts this one customer into the
+    same numeric format used in training.
+  - predict_proba(X) : the probability that this customer churns.
+  - This is the full production flow: "given a customer's details -> output
+    churn probability".
+
+===========================================================================
+SECTION 23 - BONUS: THE FINAL PLOT CODE (cell 110)
+===========================================================================
+
+Code:
+    plt.bar(mutual_score_dict.keys(), mutual_score_dict.values())
+    plt.title("Mutual information")
+    plt.ylabel("Score")
+    plt.ylim(0, .1)
+    plt.xticks(rotation=45, ha='right')
+    plt.tight_layout()
+    plt.show()
+
+  - plt.bar : draw a bar chart, one bar per categorical feature, height =
+    its mutual information score.
+  - title / ylabel : labels.
+  - ylim(0, .1) : zoom the y-axis to 0..0.1 so small differences are visible.
+  - xticks(rotation=45, ha='right') : rotate the category labels so they
+    don't overlap.
+  - tight_layout : make the plot fit nicely.
+  - show : actually display it.
+  - Reading it: contract and internetservice have the tallest bars = most
+    important categorical features for predicting churn.
+
+===========================================================================
+SUMMARY OF THE WHOLE ML PIPELINE (in one paragraph)
+===========================================================================
+1. Read raw CSV data (pandas).
+2. Clean it: uniform lowercase column names & values, convert totalcharges
+   to numbers (coerce errors, fill missing with 0), convert churn to 0/1.
+3. Split data 60/20/20 into train / validation / test (with a fixed random
+   seed) so we can measure honest performance.
+4. EDA + feature importance: churn rates & risk ratios, mutual information
+   for categorical features, correlation for numerical features.
+5. One-hot encode categorical features with DictVectorizer (fit on train
+   only).
+6. Train Logistic Regression (find weights that best separate churners).
+7. Evaluate with accuracy, confusion matrix, precision/recall, and ROC/AUC.
+8. Use K-Fold cross-validation to choose the regularization C = 1.
+9. Retrain on all non-test data with the best C.
+10. Save the model + encoder with pickle, then load it and predict churn
+    probability for a brand-new customer.
+
+===========================================================================
+KEY CONCEPTS GLOSSARY (cheat sheet)
+===========================================================================
+  DataFrame       : pandas table (rows = customers, columns = features).
+  Feature         : an input column (information about the customer).
+  Target / Label  : the column we predict (churn).
+  X               : the input features (as numbers).
+  y               : the target answers (0/1).
+  Binary classification: predicting 1 of 2 classes.
+  Train / Val / Test : three splits used for learning / tuning / final check.
+  Overfitting     : model memorized training data, fails on new data.
+  Underfitting    : model too simple, fails on everything.
+  One-hot encoding: one 0/1 column per category value.
+  DictVectorizer  : sklearn tool that does one-hot encoding.
+  Logistic Regression: linear model squashed by sigmoid -> probability.
+  Sigmoid         : 1/(1+e^-z), maps any score to 0..1.
+  Weight (w)      : learned importance of a feature.
+  C (regularization): smaller C = stronger simplicity penalty.
+  Threshold       : probability cutoff to turn a probability into 0/1.
+  Confusion matrix: TN / FP / FN / TP table of right and wrong.
+  Precision       : tp/(tp+fp) - of our alarms, how many were right.
+  Recall / TPR    : tp/(tp+fn) - of real churners, how many we caught.
+  FPR             : fp/(fp+tn) - of real stayers, how many we wrongly flagged.
+  ROC curve       : TPR vs FPR across all thresholds.
+  AUC             : area under ROC; 1 = perfect, 0.5 = random.
+  Mutual information: how much one categorical variable tells us about another.
+  Correlation     : linear relationship between two numbers (-1..+1).
+  Cross-validation: K rounds of train/validate so every row is validated once.
+  KFold           : sklearn tool for cross-validation.
+  Pickle          : save/load Python objects to disk.
+===========================================================================
